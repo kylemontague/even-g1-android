@@ -98,7 +98,7 @@ class MainActivity : android.app.Activity() {
             client.events.collect { event -> logEvent(event) }
         }
 
-        requestBlePermissions()
+        requestRequiredPermissions()
         selectTab(0)
     }
 
@@ -158,17 +158,46 @@ class MainActivity : android.app.Activity() {
         runOnUiThread { eventsPage.append(line) }
     }
 
-    private fun requestBlePermissions() {
-        val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-        val missing = permissions.filter {
+    fun hasRequiredPermissions(): Boolean {
+        val permissions = getRequiredPermissions()
+        return permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    }
+
+    fun requestRequiredPermissions() {
+        val missing = getRequiredPermissions().filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
             requestPermissions(missing.toTypedArray(), PERMISSION_REQUEST)
+        }
+    }
+
+    private fun getRequiredPermissions(): Array<String> {
+        val list = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            list.add(Manifest.permission.BLUETOOTH_SCAN)
+            list.add(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            list.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            list.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        list.add(Manifest.permission.RECORD_AUDIO)
+        return list.toTypedArray()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PERMISSION_REQUEST) {
+            val allGranted = grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            if (allGranted) {
+                appendLog("All Bluetooth and audio permissions granted.")
+            } else {
+                appendLog("Warning: Bluetooth or audio permissions denied. Scanning or mic features may fail.")
+            }
         }
     }
 

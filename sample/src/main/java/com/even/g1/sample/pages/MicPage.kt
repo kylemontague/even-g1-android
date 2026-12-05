@@ -33,6 +33,12 @@ class MicPage : DemoPage {
 
         root.addFull(
             context.demoButton("Start listening") {
+                val activity = app.context as? com.even.g1.sample.MainActivity
+                if (activity != null && !activity.hasRequiredPermissions()) {
+                    app.log("Permissions missing; requesting permissions...")
+                    activity.requestRequiredPermissions()
+                    return@demoButton
+                }
                 app.launchSuspend("mic start") {
                     resetCounters()
                     app.client.clearScreen()

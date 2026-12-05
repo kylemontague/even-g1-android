@@ -72,6 +72,12 @@ class ConnectPage : DemoPage {
     }
 
     private fun startScan(app: DemoApp) {
+        val activity = app.context as? com.even.g1.sample.MainActivity
+        if (activity != null && !activity.hasRequiredPermissions()) {
+            app.log("Bluetooth permissions missing; requesting permissions...")
+            activity.requestRequiredPermissions()
+            return
+        }
         stopScan()
         seen.clear()
         deviceList?.removeAllViews()

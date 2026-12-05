@@ -27,3 +27,8 @@ target_include_directories(g1_lc3 PRIVATE
     ${LC3_DIR}/src)
 
 target_compile_options(g1_lc3 PRIVATE -O3 -fvisibility=hidden)
+
+target_link_options(g1_lc3 PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
+)
