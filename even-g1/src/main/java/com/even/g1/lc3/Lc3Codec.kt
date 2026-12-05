@@ -4,7 +4,6 @@ import com.even.g1.EvenG1Client
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Pluggable LC3 codec interface for [Lc3StreamDecoder].
@@ -134,12 +133,69 @@ public class Lc3StreamDecoder(
     }
 
     private val state = StreamState()
-    private val byteQueue = ConcurrentLinkedQueue<Byte>()
+
+    // Zero-allocation framing queue. A ConcurrentLinkedQueue<Byte> allocates one
+    // Byte object plus one queue node per audio byte (~4,000 allocations/sec on
+    // the G1 stream); a flat ByteArray ring keeps the decode path allocation-free.
+    private val ringLock = Any()
+    private var ring = ByteArray(RING_INITIAL_BYTES)
+    private var ringHead = 0
+    private var ringCount = 0
+    private var frameBuf: ByteArray? = null
 
     private var nextFrameStartMs = 0L
-    private var pendingPcm: MutableList<Float>? = null
+    private var pendingPcm = FloatArray(0)
+    private var pendingCount = 0
     private var pendingStartMs = 0L
     private var lastRestartAtMs = 0L
+
+    private companion object {
+        const val RING_INITIAL_BYTES = 8192
+    }
+
+    private fun ringAppend(data: ByteArray) {
+        synchronized(ringLock) {
+            ensureRingCapacity(ringCount + data.size)
+            val pos = (ringHead + ringCount) % ring.size
+            val first = minOf(data.size, ring.size - pos)
+            data.copyInto(ring, pos, 0, first)
+            if (first < data.size) data.copyInto(ring, 0, first, data.size)
+            ringCount += data.size
+        }
+    }
+
+    private fun ringReadFrame(dest: ByteArray): Boolean {
+        synchronized(ringLock) {
+            if (ringCount < dest.size) return false
+            val first = minOf(dest.size, ring.size - ringHead)
+            ring.copyInto(dest, 0, ringHead, ringHead + first)
+            if (first < dest.size) ring.copyInto(dest, first, 0, dest.size - first)
+            ringHead = (ringHead + dest.size) % ring.size
+            ringCount -= dest.size
+            return true
+        }
+    }
+
+    private fun ringSize(): Int = synchronized(ringLock) { ringCount }
+
+    private fun ringClear() {
+        synchronized(ringLock) {
+            ringHead = 0
+            ringCount = 0
+        }
+    }
+
+    private fun ensureRingCapacity(needed: Int) {
+        if (needed <= ring.size) return
+        var capacity = ring.size
+        while (capacity < needed) capacity *= 2
+        val grown = ByteArray(capacity)
+        val first = minOf(ringCount, ring.size - ringHead)
+        ring.copyInto(grown, 0, ringHead, ringHead + first)
+        if (ringCount > first) ring.copyInto(grown, first, 0, ringCount - first)
+        ring = grown
+        ringHead = 0
+    }
 
     /**
      * Starts the microphone and decoding pipeline. Returns the live [StreamState]
@@ -158,9 +214,11 @@ public class Lc3StreamDecoder(
         )
         codec?.configure(codecConfig)
         codec?.reset()
-        byteQueue.clear()
+        ringClear()
+        frameBuf = ByteArray(codecConfig.frameBytes)
         nextFrameStartMs = 0
-        pendingPcm = null
+        pendingPcm = FloatArray(0)
+        pendingCount = 0
         state.frameCount = 0
         state.concealedFrames = 0
         state.lostNotifications = 0
@@ -189,7 +247,7 @@ public class Lc3StreamDecoder(
                         }
                     }
                     lastSeq = chunk.seq
-                    for (b in chunk.data) byteQueue.add(b)
+                    ringAppend(chunk.data)
                     drain(frameBytes, samplesPerFrame, frameMs, chunkMs, onPcm)
                 },
             )
@@ -202,7 +260,7 @@ public class Lc3StreamDecoder(
                 runCatching {
                     scope.launch { micController?.stop() }
                 }
-                byteQueue.clear()
+                ringClear()
             },
         )
     }
@@ -265,7 +323,7 @@ public class Lc3StreamDecoder(
         if (now - lastRestartAtMs < config.restartCooldownMs) return
         lastRestartAtMs = now
         state.restarts += 1
-        byteQueue.clear()
+        ringClear()
         state.misaligned = false
         codec?.reset()
     }
@@ -280,15 +338,13 @@ public class Lc3StreamDecoder(
     ) {
         if (codec == null) {
             // No codec: raw passthrough. Emit nothing; consumers read micAudio directly.
-            byteQueue.clear()
+            ringClear()
             return
         }
-        while (byteQueue.size >= frameBytes) {
-            val frame = ByteArray(frameBytes)
-            for (i in 0 until frameBytes) {
-                frame[i] = byteQueue.poll() ?: break
-            }
-            val pcm = runCatching { codec.decode(frame, plc = false) }.getOrNull()
+        val buf = frameBuf
+        if (buf == null || buf.size != frameBytes) return
+        while (ringReadFrame(buf)) {
+            val pcm = runCatching { codec.decode(buf, plc = false) }.getOrNull()
             if (pcm == null) {
                 state.misaligned = true
                 state.degraded = true
@@ -301,8 +357,8 @@ public class Lc3StreamDecoder(
             state.frameCount += 1
             emitFrame(pcm, frameMs, chunkMs, onPcm)
         }
-        if (byteQueue.size > config.maxQueueFrames * frameBytes) {
-            byteQueue.clear()
+        if (ringSize() > config.maxQueueFrames * frameBytes) {
+            ringClear()
             state.misaligned = true
             state.degraded = true
         }
@@ -315,21 +371,24 @@ public class Lc3StreamDecoder(
         onPcm: ((PcmChunk) -> Unit)?,
     ) {
         if (onPcm == null) return
-        val buffer = pendingPcm ?: mutableListOf<Float>().also {
-            pendingPcm = it
-            pendingStartMs = nextFrameStartMs
+        if (pendingCount == 0) pendingStartMs = nextFrameStartMs
+        if (pendingCount + pcm.size > pendingPcm.size) {
+            val grown = maxOf(pendingCount + pcm.size, pendingPcm.size * 2, 512)
+            pendingPcm = pendingPcm.copyOf(grown)
         }
-        for (sample in pcm) buffer.add(sample)
+        pcm.copyInto(pendingPcm, pendingCount)
+        pendingCount += pcm.size
 
         nextFrameStartMs += frameMs.toLong().coerceAtLeast(1)
         val chunkDone = chunkMs <= 0 || (nextFrameStartMs - pendingStartMs) >= chunkMs
         if (chunkDone) {
             val chunk = PcmChunk(
-                data = buffer.toFloatArray(),
+                data = pendingPcm.copyOf(pendingCount),
                 startMs = pendingStartMs,
                 endMs = nextFrameStartMs,
             )
-            pendingPcm = null
+            pendingCount = 0
+            pendingPcm = FloatArray(0)
             onPcm(chunk)
         }
     }
