@@ -123,6 +123,41 @@ Both arms receive the stream concurrently (with independent ACK waits) and the B
 connection is boosted to `CONNECTION_PRIORITY_HIGH` for the transfer, roughly halving
 total send time versus sequential streaming.
 
+### Bitmap animation (experimental)
+
+`startBitmapAnimation` plays a sequence of frames e-ink style — each frame is
+streamed to both arms concurrently, held on screen for its duration, then the
+next frame streams. Frames accept anything `showBitmap` accepts via
+`BmpImageSource` (bitmap, resource, drawable, Uri, view, pixels, raw BMP bytes,
+or a canvas draw-lambda):
+
+```kotlin
+val animation = g1.startBitmapAnimation(
+    listOf("G", "Am", "F", "C").map { chord ->
+        BitmapAnimationFrame(
+            image = BmpImageSource.OfCanvas { canvas ->
+                canvas.drawText(chord, 288f, 110f, chordPaint)
+            },
+            label = chord,
+        )
+    },
+    BitmapAnimationOptions(frameDurationMs = 900, loop = true),
+)
+
+animation.pause()
+animation.resume()
+animation.next()
+animation.goTo(2)
+
+// Song-synced live replacement (e.g. the actual chord sequence)
+animation.setFrames(newChordFrames)
+
+animation.stop(clear = true)
+```
+
+Playback is observable: pass `onFrame` in the options or collect
+`animation.frameChanges` to drive app UI from the frame index/label.
+
 ### Notifications, quick notes, navigation
 
 ```kotlin

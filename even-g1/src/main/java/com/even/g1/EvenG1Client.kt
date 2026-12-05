@@ -432,8 +432,22 @@ public class EvenG1Client(
 
     private suspend fun sendBmpBytes(bmp: ByteArray, options: BmpSendOptions) {
         clearActiveDisplay()
-        val packets = G1Bmp.buildBmpPackets(bmp)
-        val packetDelayMs = options.packetDelayMs.coerceIn(0, 100)
+        streamBmpPackets(G1Bmp.buildBmpPackets(bmp), options.packetDelayMs, options.onProgress)
+    }
+
+    /**
+     * Streams prebuilt `0x15` data, `0x20` end, and `0x16` CRC packets to the
+     * connected arms. Each arm keeps a strictly sequential write loop (one
+     * in-flight GATT operation per connection); the two arms stream concurrently
+     * so binocular frames land roughly twice as fast. Does not touch the active
+     * display slot, so bitmap animations can stream frames back-to-back.
+     */
+    internal suspend fun streamBmpPackets(
+        packets: G1Bmp.BmpPackets,
+        packetDelayMs: Long,
+        onProgress: ((BmpProgress) -> Unit)?,
+    ) {
+        val packetDelay = packetDelayMs.coerceIn(0, 100)
 
         // Both arms receive identical packets: stream them concurrently (each with its
         // own ACK wait) instead of left-then-right, roughly halving transfer time.
@@ -446,7 +460,7 @@ public class EvenG1Client(
                         try {
                             for (i in packets.dataPackets.indices) {
                                 arm.enqueueWrite(packets.dataPackets[i])
-                                options.onProgress?.invoke(
+                                onProgress?.invoke(
                                     BmpProgress(
                                         side,
                                         sentPackets = i + 1,
@@ -454,7 +468,7 @@ public class EvenG1Client(
                                         percent = ((i + 1) * 100 / packets.dataPackets.size),
                                     ),
                                 )
-                                if (packetDelayMs > 0) delay(packetDelayMs)
+                                if (packetDelay > 0) delay(packetDelay)
                             }
 
                             val endAck = registerAck(side, Opcodes.BMP_END, 3000)
@@ -470,6 +484,46 @@ public class EvenG1Client(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Experimental: plays a sequence of bitmap frames on the display, e-ink style.
+     * Frames are encoded and packetised up-front; each frame is streamed, held on
+     * screen for its duration, then the next frame streams. Supports pause/resume,
+     * stepping, jumping, looping, and live frame replacement (`setFrames`) for
+     * song-synced sequences such as chords. See [BitmapAnimationController].
+     */
+    public suspend fun startBitmapAnimation(
+        frames: List<BitmapAnimationFrame>,
+        options: BitmapAnimationOptions = BitmapAnimationOptions(),
+    ): BitmapAnimationController {
+        clearActiveDisplay()
+        require(frames.isNotEmpty()) { "startBitmapAnimation requires at least one frame" }
+        val controller = BitmapAnimationController(this, frames, options) { source ->
+            encodeBmp { encodeAnimationSource(source, options.imageOptions) }
+        }
+        controller.start()
+        if (controller.frameCount > 0) {
+            setActiveDisplayCleanup { controller.internalStop() }
+        }
+        return controller
+    }
+
+    /** Encodes one animation frame image into G1 BMP bytes (see [G1BmpImages]). */
+    private fun encodeAnimationSource(source: BmpImageSource, options: BmpSendOptions): ByteArray = when (source) {
+        is BmpImageSource.RawBmp -> source.bmp
+        is BmpImageSource.OfBitmap -> G1BmpImages.fromBitmap(source.bitmap, options)
+        is BmpImageSource.OfPixels -> G1BmpImages.fromPixels(source.pixels, options)
+        is BmpImageSource.OfResource -> G1BmpImages.fromResource(context, source.resId, options)
+        is BmpImageSource.OfDrawable -> G1BmpImages.fromDrawable(source.drawable, options)
+        is BmpImageSource.OfUri -> G1BmpImages.fromUri(context, source.uri, options)
+        is BmpImageSource.OfView -> G1BmpImages.fromView(source.view, options)
+        is BmpImageSource.OfCanvas -> {
+            val bitmap = Bitmap.createBitmap(G1Bmp.G1_BMP_WIDTH, G1Bmp.G1_BMP_HEIGHT, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.BLACK)
+            source.draw(Canvas(bitmap))
+            G1BmpImages.fromExactBitmap(bitmap, options)
         }
     }
 

@@ -8,6 +8,10 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.even.g1.BitmapAnimationController
+import com.even.g1.BitmapAnimationFrame
+import com.even.g1.BitmapAnimationOptions
+import com.even.g1.BmpImageSource
 import com.even.g1.BmpSendOptions
 import com.even.g1.sample.R
 
@@ -22,6 +26,8 @@ class ImagePage : DemoPage {
     private var dither: android.widget.CheckBox? = null
     private var invert: android.widget.CheckBox? = null
     private var currentBitmap: Bitmap? = null
+    private var animation: BitmapAnimationController? = null
+    private var animInfo: TextView? = null
 
     override fun build(app: DemoApp): View {
         this.app = app
@@ -61,6 +67,29 @@ class ImagePage : DemoPage {
                 }
             },
         )
+        root.addFull(context.demoLabel("Bitmap animation (e-ink style frames to both arms)", big = true))
+        animInfo = TextView(context).apply { textSize = 12f }
+        root.addFull(animInfo!!)
+        root.row(
+            context,
+            context.demoButton("Play chords") { playAnimation() },
+            context.demoButton("Next frame") {
+                app.launchSuspend("anim next") { animation?.next() }
+            },
+        )
+        root.row(
+            context,
+            context.demoButton("Pause") { animation?.pause() },
+            context.demoButton("Resume") { animation?.resume() },
+            context.demoButton("Stop") {
+                app.launchSuspend("anim stop") {
+                    animation?.stop(clear = true)
+                    animation = null
+                    animInfo?.text = ""
+                }
+            },
+        )
+
         root.addFull(
             context.demoButton("Clear screen") {
                 app.launchSuspend("clear") {
@@ -71,6 +100,39 @@ class ImagePage : DemoPage {
         )
         root.addFull(context.demoLabel("Dither smooths photos on the mono display; invert flips black/white for dark backgrounds."))
         return pageScrollView(context).apply { addView(root) }
+    }
+
+    private fun playAnimation() {
+        val app = this.app ?: return
+        app.launchSuspend("animation") {
+            val chords = listOf("G", "Am", "F", "C")
+            animation = app.client.startBitmapAnimation(
+                chords.map { chord ->
+                    BitmapAnimationFrame(
+                        image = BmpImageSource.OfCanvas { canvas -> drawChord(canvas, chord) },
+                        label = chord,
+                    )
+                },
+                BitmapAnimationOptions(
+                    frameDurationMs = 900,
+                    loop = true,
+                    onFrame = { info ->
+                        animInfo?.post { animInfo?.text = "frame ${info.index + 1}/${info.total}: ${info.label}" }
+                    },
+                ),
+            )
+            app.log("bitmap animation playing (looping chord sequence)")
+        }
+    }
+
+    private fun drawChord(canvas: Canvas, chord: String) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 96f
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+        canvas.drawText(chord, 288f, 110f, paint)
     }
 
     private fun show(bitmap: Bitmap, message: String) {
