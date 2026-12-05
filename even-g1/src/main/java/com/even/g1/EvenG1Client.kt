@@ -84,6 +84,18 @@ public class EvenG1Client(
     /** Dual-arm connection state. */
     public val connectionState: StateFlow<G1ConnectionState> = _connectionState.asStateFlow()
 
+    /** Which arms currently have an initialized GATT connection. */
+    public val connectedSides: StateFlow<Set<ArmSide>> = _connectedSides.asStateFlow()
+
+    /**
+     * Observable hardware state (battery, silent mode, brightness, wear, charging,
+     * display position) aggregated from device reports; populate with `syncState()`.
+     */
+    public val deviceState: StateFlow<G1DeviceState> = _deviceState.asStateFlow()
+
+    private val _deviceState = MutableStateFlow(G1DeviceState.UNKNOWN)
+    private val _connectedSides = MutableStateFlow<Set<ArmSide>>(emptySet())
+
     /** Inbound LC3 microphone audio frames while a mic session is active. */
     public val micAudio: SharedFlow<G1Event.AudioData> = _micAudio.asSharedFlow()
 
@@ -235,6 +247,8 @@ public class EvenG1Client(
 
         val decoded = InboundDecoder.decode(side, bytes) ?: return
 
+        observeDeviceState(decoded)
+
         when (decoded) {
             is G1Event.Ack -> {
                 val waiter = ackWaiters[side]
@@ -259,6 +273,24 @@ public class EvenG1Client(
         updateConnectionState()
     }
 
+    private fun observeDeviceState(event: G1Event) {
+        _deviceState.update { current ->
+            when (event) {
+                is G1Event.Battery ->
+                    if (event.side == ArmSide.LEFT) current.copy(leftBattery = event.percent)
+                    else current.copy(rightBattery = event.percent)
+
+                is G1Event.SilentMode -> current.copy(silentMode = event.enabled)
+                is G1Event.Brightness -> current.copy(brightness = event.level, brightnessAuto = event.auto)
+                is G1Event.WearState -> current.copy(worn = event.worn)
+                is G1Event.ChargingState -> current.copy(charging = event.charging)
+                is G1Event.CaseState -> current.copy(docked = event.docked)
+                is G1Event.DisplayPosition -> current.copy(displayHeight = event.height, displayDepth = event.depth)
+                else -> current
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // Text display strategies
     // ------------------------------------------------------------------
@@ -281,7 +313,7 @@ public class EvenG1Client(
         clearActiveDisplay()
         val pages = G1Text.paginateLines(G1Text.wrapLines(text, options.charsPerLine), options.linesPerPage)
         val mode = if (options.bindTouchNavigation) TextDisplayMode.INTERACTIVE else TextDisplayMode.STATIC
-        val controller = PageController(this, pages, mode)
+        val controller = PageController(this, pages, mode, options.charsPerLine, options.linesPerPage)
         controller.render(0)
         if (options.bindTouchNavigation) controller.bindTouchNavigation()
         setActiveDisplayCleanup { controller.destroy() }
@@ -850,9 +882,11 @@ public class EvenG1Client(
     }
 
     private fun updateConnectionState() {
+        val connected = arms.entries.filter { it.value.isConnected }.map { it.key }.toSet()
+        _connectedSides.value = connected
         _connectionState.value = G1ConnectionState(
-            leftConnected = arms[ArmSide.LEFT]?.isConnected == true,
-            rightConnected = arms[ArmSide.RIGHT]?.isConnected == true,
+            leftConnected = ArmSide.LEFT in connected,
+            rightConnected = ArmSide.RIGHT in connected,
         )
     }
 

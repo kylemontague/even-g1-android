@@ -1,9 +1,14 @@
 package com.even.g1
 
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -13,11 +18,16 @@ import kotlinx.coroutines.launch
 /** Controls a paginated note shown via `showPaginatedText()`. */
 public class PageController internal constructor(
     private val client: EvenG1Client,
-    private val pages: List<String>,
+    pages: List<String>,
     private val mode: TextDisplayMode,
+    private val charsPerLine: Int,
+    private val linesPerPage: Int,
 ) {
     @Volatile
     private var currentIndex = 0
+
+    @Volatile
+    private var pages: List<String> = pages
 
     private var tapJob: Job? = null
 
@@ -48,6 +58,13 @@ public class PageController internal constructor(
 
     public suspend fun goTo(pageIndex: Int) = render(pageIndex)
 
+    /** Replaces the note content, re-paginates, and re-renders the current page. */
+    public suspend fun updateText(text: String) {
+        pages = G1Text.paginateLines(G1Text.wrapLines(text, charsPerLine), linesPerPage)
+        currentIndex = currentIndex.coerceIn(0, pages.size - 1)
+        render(currentIndex)
+    }
+
     /** Unbinds tap listeners without clearing the glasses display. */
     public fun destroy() {
         tapJob?.cancel()
@@ -61,11 +78,12 @@ public class ScrollController internal constructor(
     text: String,
     options: ScrollingTextOptions,
 ) {
+    private val charsPerLine = options.charsPerLine
     private val header = options.headerLine
-    private val bodyLines: List<String> = G1Text.wrapLines(text, options.charsPerLine)
+    private var bodyLines: List<String> = G1Text.wrapLines(text, options.charsPerLine)
     private val linesPerPage = if (options.linesPerPage >= 1) options.linesPerPage else 5
     private val bodyLinesPerPage = if (header != null) maxOf(0, linesPerPage - 1) else linesPerPage
-    private val maxOffset = if (bodyLinesPerPage > 0) maxOf(0, bodyLines.size - bodyLinesPerPage) else 0
+    private var maxOffset = if (bodyLinesPerPage > 0) maxOf(0, bodyLines.size - bodyLinesPerPage) else 0
     private val scrollIntervalMs = if (options.lineIntervalMs >= 100) options.lineIntervalMs else 1400
     private val autoAdvance = options.autoAdvance
     private val loop = options.loop
@@ -92,6 +110,14 @@ public class ScrollController internal constructor(
     private var onLineChange: ((LineChange) -> Unit)? = null
 
     public data class LineChange(val lineIndex: Int, val totalLines: Int, val visibleLines: List<String>)
+
+    private val _lineChanges = MutableSharedFlow<LineChange>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Emits the visible line window each time the scroll advances, jumps, or is replaced. */
+    public val lineChanges: SharedFlow<LineChange> = _lineChanges.asSharedFlow()
 
     internal fun setOnLineChange(handler: ((LineChange) -> Unit)?) {
         onLineChange = handler
@@ -157,7 +183,9 @@ public class ScrollController internal constructor(
         hasOpenedSurface = true
         lastRenderedBody = body
         client.sendTextPage(body, frameMode, 1, 1, concurrent = true)
-        onLineChange?.invoke(LineChange(currentLineIndex, bodyLines.size, visibleLines))
+        val change = LineChange(currentLineIndex, bodyLines.size, visibleLines)
+        onLineChange?.invoke(change)
+        _lineChanges.tryEmit(change)
     }
 
     public fun pause() {
@@ -173,6 +201,25 @@ public class ScrollController internal constructor(
         currentLineIndex = lineIndex.coerceIn(0, maxOffset)
         lastScrollAt = System.currentTimeMillis()
         renderWindow(force = true)
+    }
+
+    /** Replaces the scrolling text, re-wraps lines, and re-renders from the top. */
+    public suspend fun updateText(text: String) {
+        bodyLines = G1Text.wrapLines(text, charsPerLine)
+        maxOffset = if (bodyLinesPerPage > 0) maxOf(0, bodyLines.size - bodyLinesPerPage) else 0
+        currentLineIndex = 0
+        lastScrollAt = System.currentTimeMillis()
+        stopped = false
+        renderWindow(force = true)
+        ensureRunLoop()
+    }
+
+    private fun ensureRunLoop() {
+        if (job != null || stopped) return
+        val headerDynamic = header != null && header.tickMs() != Long.MAX_VALUE
+        if ((autoAdvance && maxOffset > 0) || headerDynamic) {
+            job = client.scope.launch { runLoop() }
+        }
     }
 
     public suspend fun stop(clear: Boolean = false) {
@@ -206,6 +253,13 @@ public class TeleprompterController internal constructor(
     private var currentMark = 0
     private var syncJob: Job? = null
     private var progressJob: Job? = null
+
+    private val _progress = MutableStateFlow(
+        TeleprompterProgress(progressPercent, 0L, options.talkDurationMs),
+    )
+
+    /** Observable talk progress; updated by the talk timer, [setPosition], and [updateText]. */
+    public val progress: StateFlow<TeleprompterProgress> = _progress.asStateFlow()
 
     internal suspend fun start() {
         val initPackets = G1Protocol.buildTeleprompterInitPackets(
@@ -256,7 +310,9 @@ public class TeleprompterController internal constructor(
                     client.sendBothArmsConcurrent(
                         G1Protocol.buildTeleprompterPositionPacket(progressPercent, currentMark, client.nextTeleprompterSeq()),
                     )
-                    options.onProgress?.invoke(TeleprompterProgress(progressPercent, elapsedMs, remainingMs))
+                    val progress = TeleprompterProgress(progressPercent, elapsedMs, remainingMs)
+                    _progress.value = progress
+                    options.onProgress?.invoke(progress)
                 }
             }
         }
@@ -266,7 +322,10 @@ public class TeleprompterController internal constructor(
     public suspend fun updateText(nextText: String, updateOptions: TeleprompterUpdateOptions = TeleprompterUpdateOptions()) {
         if (!isActive) return
         text = nextText
-        updateOptions.progressPercent?.let { progressPercent = it.coerceIn(0, 100) }
+        updateOptions.progressPercent?.let {
+            progressPercent = it.coerceIn(0, 100)
+            _progress.value = _progress.value.copy(progressPercent = progressPercent)
+        }
         updateOptions.markPosition?.let { currentMark = it.coerceIn(0, 0xffff) }
         val packets = G1Protocol.buildTeleprompterTextPackets(
             text = text,
@@ -288,6 +347,7 @@ public class TeleprompterController internal constructor(
         if (!isActive) return
         this.progressPercent = progressPercent.coerceIn(0, 100)
         currentMark = markPosition.coerceIn(0, 0xffff)
+        _progress.value = _progress.value.copy(progressPercent = this.progressPercent)
         client.sendBothArmsConcurrent(
             G1Protocol.buildTeleprompterPositionPacket(this.progressPercent, currentMark, client.nextTeleprompterSeq()),
         )
@@ -327,6 +387,11 @@ public class LiveTextController internal constructor(
         private set
 
     private var keepaliveJob: Job? = null
+
+    private val _textState = MutableStateFlow(initialText)
+
+    /** Observable current text; collect to mirror live captions into app UI. */
+    public val textState: StateFlow<String> = _textState.asStateFlow()
 
     internal suspend fun start() {
         client.enqueueTx {
@@ -369,12 +434,14 @@ public class LiveTextController internal constructor(
     public suspend fun update(nextText: String) {
         if (!isActive) return
         text = nextText
+        _textState.value = nextText
         pushText(text)
     }
 
     public suspend fun append(delta: String) {
         if (!isActive || delta.isEmpty()) return
         text += delta
+        _textState.value = text
         pushText(text)
     }
 
@@ -407,6 +474,11 @@ public class NavigationController internal constructor(
         private set
 
     private var syncJob: Job? = null
+
+    private val _infoState = MutableStateFlow(info)
+
+    /** Observable trip card content; updated by [update]. */
+    public val infoState: StateFlow<NavigationInfo> = _infoState.asStateFlow()
 
     internal suspend fun start() {
         val initialTripPacket = G1Protocol.buildNavTripStatusPacket(client.nextNavSeq(), info)
@@ -454,6 +526,7 @@ public class NavigationController internal constructor(
     public suspend fun update(nextInfo: NavigationInfo) {
         if (!isActive) return
         info = nextInfo
+        _infoState.value = nextInfo
         val tripPacket = G1Protocol.buildNavTripStatusPacket(client.nextNavSeq(), nextInfo)
         client.enqueueTx {
             client.sendBothArms(tripPacket)

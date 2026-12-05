@@ -20,6 +20,29 @@ public data class G1ConnectionState(
     }
 }
 
+/**
+ * Observable snapshot of the glasses' hardware state, aggregated from device
+ * reports and exposed as `EvenG1Client.deviceState: StateFlow<G1DeviceState>`.
+ * Fields stay `null` until the corresponding report arrives (e.g. after
+ * `syncState()` or a battery query).
+ */
+public data class G1DeviceState(
+    val leftBattery: Int? = null,
+    val rightBattery: Int? = null,
+    val silentMode: Boolean? = null,
+    val brightness: Int? = null,
+    val brightnessAuto: Boolean? = null,
+    val worn: Boolean? = null,
+    val charging: Boolean? = null,
+    val docked: Boolean? = null,
+    val displayHeight: Int? = null,
+    val displayDepth: Int? = null,
+) {
+    public companion object {
+        public val UNKNOWN: G1DeviceState = G1DeviceState()
+    }
+}
+
 /** A discovered Even G1 device during scanning. */
 public data class G1ScanHit(
     val device: android.bluetooth.BluetoothDevice,
