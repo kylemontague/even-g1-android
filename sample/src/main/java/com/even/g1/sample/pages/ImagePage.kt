@@ -9,6 +9,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.even.g1.BmpSendOptions
+import com.even.g1.sample.R
 
 /** 576x136 monochrome bitmap streaming, mirroring the web playground's image test. */
 class ImagePage : DemoPage {
@@ -52,6 +53,14 @@ class ImagePage : DemoPage {
         root.row(context, dither!!, invert!!)
 
         root.addFull(context.demoButton("Send to glasses") { send() })
+        root.addFull(
+            context.demoButton("Send app icon (resource)") {
+                app.launchSuspend("send resource") {
+                    app.client.showBitmap(R.drawable.demo_logo)
+                    app.log("drawable resource streamed to both arms")
+                }
+            },
+        )
         root.addFull(
             context.demoButton("Clear screen") {
                 app.launchSuspend("clear") {

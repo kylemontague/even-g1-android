@@ -1,5 +1,7 @@
 # Even G1 Android SDK
 
+[![CI](https://github.com/kylemontague/even-g1-android/actions/workflows/ci.yml/badge.svg)](https://github.com/kylemontague/even-g1-android/actions/workflows/ci.yml)
+
 Minimal, zero-BLE-dependency **Android Kotlin SDK for Even Realities G1 smart glasses** — a
 faithful Kotlin/coroutines port of [kylemontague/even-g1-web](https://github.com/kylemontague/even-g1-web)
 (Web Bluetooth TypeScript SDK) onto the Android Bluetooth LE stack.
@@ -89,13 +91,37 @@ g1.disconnect()
 
 ### Images
 
-```kotlin
-// Any Bitmap is scaled onto the 576x136 canvas and converted to 1-bit BMP
-g1.showBitmap(myBitmap, BmpSendOptions(dither = true))
+The SDK converts native Android image sources for you — no manual Bitmap step needed:
 
-// Or stream a raw 576x136 1-bit BMP you produced yourself
+```kotlin
+// Drawable resources and vector drawables directly
+// (scaled/fitted onto the 576x136 canvas, dithered, streamed)
+g1.showBitmap(R.drawable.my_logo)
+
+// Any drawable object (layer-lists, adaptive icons, ...)
+g1.showBitmap(myDrawable)
+
+// Photo-picker / camera Uris, decoded with inSampleSize downsampling
+g1.showBitmap(photoUri, BmpSendOptions(dither = true))
+
+// Snapshot any view or card layout
+g1.showBitmap(myCardView)
+
+// Or draw directly on a ready 576x136 canvas
+// (encoding and streaming handled by the SDK, off the main thread)
+g1.showCanvas { canvas ->
+    canvas.drawText("Hello G1", 24f, 60f, paint)
+}
+
+// Plain Bitmaps, pixel buffers, and raw 1-bit BMP bytes also work
+g1.showBitmap(myBitmap)
+g1.showBitmap(pixelArray)
 g1.showBitmap(g1BmpBytes)
 ```
+
+Both arms receive the stream concurrently (with independent ACK waits) and the BLE
+connection is boosted to `CONNECTION_PRIORITY_HIGH` for the transfer, roughly halving
+total send time versus sequential streaming.
 
 ### Notifications, quick notes, navigation
 
@@ -141,6 +167,44 @@ stream.stop()
 > (`showStaticText("Listening...", StaticTextOptions(mode = TextDisplayMode.STREAMING))`)
 > so the firmware wakes the mic gain path.
 
+The framing pipeline is allocation-free: a flat `ByteArray` ring buffer slices
+exact 20-byte LC3 frames, PCM accumulates in primitive `FloatArray`s, and one
+frame buffer is reused across decodes — no per-byte or per-frame allocations on
+the ~200-byte/100ms notification stream.
+
+### Observability (hook into any Android UI)
+
+Everything device-side is exposed as Kotlin Flows, so you can collect it straight into
+`lifecycleScope`, Compose state, or ViewModels:
+
+```kotlin
+// Aggregated hardware state (battery, silent mode, brightness, wear, charging,
+// display position). Populate with g1.syncState() or individual queries.
+lifecycleScope.launch {
+    g1.deviceState.collect { state ->
+        batteryLabel.text = "L ${state.leftBattery ?: "-"}%  R ${state.rightBattery ?: "-"}%"
+    }
+}
+
+// Which arms are connected
+g1.connectedSides.collect { sides -> /* update UI */ }
+
+// Controllers expose their live state too:
+scroller.lineChanges.collect { change -> /* visible line window */ }
+teleprompter.progress.collect { p -> /* percent + elapsed/remaining */ }
+liveCaptions.textState.collect { text -> /* mirror captions in-app */ }
+navigation.infoState.collect { info -> /* current trip card */ }
+```
+
+Controllers also accept new content while running — no stop/restart cycle needed:
+
+```kotlin
+pager.updateText("Newly loaded note")       // re-paginates and re-renders
+scroller.updateText("Updated script")       // re-wraps and restarts the loop
+teleprompter.updateText("New section")      // native 0x09 text update
+live.update("Streamed AI reply")
+```
+
 ## Demo app
 
 The `sample` module is a tabbed playground that mirrors the web SDK's desktop
@@ -174,6 +238,19 @@ e.g. in JVM unit tests or custom transports.
 ```bash
 ./gradlew :even-g1:testDebugUnitTest   # protocol/text/BMP/decoder unit tests
 ./gradlew :sample:assembleDebug        # demo app
+```
+
+CI (`.github/workflows/ci.yml`) runs the unit tests and assembles the sample app on
+every push and pull request.
+
+## Distribution
+
+Depend on the library module directly in a multi-module Android project, or via
+[JitPack](https://jitpack.io/#kylemontague/even-g1-android) (JDK 17 configured in
+`jitpack.yml`) once a release tag exists:
+
+```groovy
+implementation 'com.github.kylemontague.even-g1-android:even-g1:<tag>'
 ```
 
 The unit tests cover text wrapping/chunking, `0x4E`/`0x4B`/`0x04` framing, BMP encoding
