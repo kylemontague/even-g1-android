@@ -135,6 +135,16 @@ internal class G1Arm(
         writeQueue.trySend(data)
     }
 
+    /**
+     * Requests a BLE connection parameter update, e.g. `CONNECTION_PRIORITY_HIGH`
+     * for bulk transfers (bitmap streaming) and `CONNECTION_PRIORITY_BALANCED` after.
+     */
+    fun setConnectionPriority(priority: Int): Boolean = try {
+        gatt?.requestConnectionPriority(priority) ?: false
+    } catch (_: Throwable) {
+        false
+    }
+
     private suspend fun performWrite(g: BluetoothGatt, char: BluetoothGattCharacteristic, data: ByteArray) {
         val writeType =
             if (writeWithResponse) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT

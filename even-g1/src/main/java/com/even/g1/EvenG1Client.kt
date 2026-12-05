@@ -3,12 +3,18 @@ package com.even.g1
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.view.View
+import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,9 +35,11 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -335,44 +344,100 @@ public class EvenG1Client(
         sendBmpBytes(bmp, options)
     }
 
-    /** Converts a [Bitmap] to a 576x136 1-bit BMP and streams it to both arms. */
+    /**
+     * Converts a [Bitmap] to a 576x136 1-bit BMP (encoded off the main thread) and
+     * streams it to both arms.
+     */
     public suspend fun showBitmap(bitmap: Bitmap, options: BmpSendOptions = BmpSendOptions()) {
-        sendBmpBytes(G1BmpImages.fromBitmap(bitmap, options), options)
+        sendBmpBytes(encodeBmp { G1BmpImages.fromBitmap(bitmap, options) }, options)
     }
 
     /** Converts a 576x136 ARGB pixel buffer to a 1-bit BMP and streams it to both arms. */
     public suspend fun showBitmap(pixels: IntArray, options: BmpSendOptions = BmpSendOptions()) {
-        sendBmpBytes(G1BmpImages.fromPixels(pixels, options), options)
+        sendBmpBytes(encodeBmp { G1BmpImages.fromPixels(pixels, options) }, options)
     }
+
+    /**
+     * Loads a drawable resource (`R.drawable.*`, vector drawables included), converts
+     * it to a 1-bit BMP, and streams it to both arms.
+     */
+    public suspend fun showBitmap(@DrawableRes resId: Int, options: BmpSendOptions = BmpSendOptions()) {
+        sendBmpBytes(encodeBmp { G1BmpImages.fromResource(context, resId, options) }, options)
+    }
+
+    /** Renders any [Drawable] (vector, layer-list, adaptive icon, ...) and streams it to both arms. */
+    public suspend fun showBitmap(drawable: Drawable, options: BmpSendOptions = BmpSendOptions()) {
+        sendBmpBytes(encodeBmp { G1BmpImages.fromDrawable(drawable, options) }, options)
+    }
+
+    /** Decodes an image [Uri] with downsampling, converts it, and streams it to both arms. */
+    public suspend fun showBitmap(uri: Uri, options: BmpSendOptions = BmpSendOptions()) {
+        sendBmpBytes(encodeBmp { G1BmpImages.fromUri(context, uri, options) }, options)
+    }
+
+    /** Snapshots a [View] (any card or layout) and streams it to both arms. */
+    public suspend fun showBitmap(view: View, options: BmpSendOptions = BmpSendOptions()) {
+        sendBmpBytes(encodeBmp { G1BmpImages.fromView(view, options) }, options)
+    }
+
+    /**
+     * Draws directly onto a ready 576x136 [Canvas] (encoding and streaming handled by
+     * the SDK, off the main thread) and streams the result to both arms.
+     */
+    public suspend fun showCanvas(options: BmpSendOptions = BmpSendOptions(), draw: (Canvas) -> Unit) {
+        sendBmpBytes(
+            encodeBmp {
+                val bitmap = Bitmap.createBitmap(G1Bmp.G1_BMP_WIDTH, G1Bmp.G1_BMP_HEIGHT, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.BLACK)
+                draw(Canvas(bitmap))
+                G1BmpImages.fromExactBitmap(bitmap, options)
+            },
+            options,
+        )
+    }
+
+    /** Runs BMP conversion (dithering over 78k pixels) on a background dispatcher. */
+    private suspend fun <T> encodeBmp(block: () -> T): T = withContext(Dispatchers.Default) { block() }
 
     private suspend fun sendBmpBytes(bmp: ByteArray, options: BmpSendOptions) {
         clearActiveDisplay()
         val packets = G1Bmp.buildBmpPackets(bmp)
         val packetDelayMs = options.packetDelayMs.coerceIn(0, 100)
 
+        // Both arms receive identical packets: stream them concurrently (each with its
+        // own ACK wait) instead of left-then-right, roughly halving transfer time.
         enqueueTx {
-            for (side in listOf(ArmSide.LEFT, ArmSide.RIGHT)) {
-                val arm = arms[side] ?: continue
-                for (i in packets.dataPackets.indices) {
-                    arm.enqueueWrite(packets.dataPackets[i])
-                    options.onProgress?.invoke(
-                        BmpProgress(
-                            side,
-                            sentPackets = i + 1,
-                            totalPackets = packets.dataPackets.size,
-                            percent = ((i + 1) * 100 / packets.dataPackets.size),
-                        ),
-                    )
-                    if (packetDelayMs > 0) delay(packetDelayMs)
+            coroutineScope {
+                for (side in listOf(ArmSide.LEFT, ArmSide.RIGHT)) {
+                    val arm = arms[side] ?: continue
+                    launch {
+                        arm.setConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                        try {
+                            for (i in packets.dataPackets.indices) {
+                                arm.enqueueWrite(packets.dataPackets[i])
+                                options.onProgress?.invoke(
+                                    BmpProgress(
+                                        side,
+                                        sentPackets = i + 1,
+                                        totalPackets = packets.dataPackets.size,
+                                        percent = ((i + 1) * 100 / packets.dataPackets.size),
+                                    ),
+                                )
+                                if (packetDelayMs > 0) delay(packetDelayMs)
+                            }
+
+                            val endAck = registerAck(side, Opcodes.BMP_END, 3000)
+                            arm.enqueueWrite(packets.endPacket)
+                            endAck.await()
+
+                            val crcAck = registerAck(side, Opcodes.BMP_CRC, 2000)
+                            arm.enqueueWrite(packets.crcPacket)
+                            crcAck.await()
+                        } finally {
+                            arm.setConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+                        }
+                    }
                 }
-
-                val endAck = registerAck(side, Opcodes.BMP_END, 3000)
-                arm.enqueueWrite(packets.endPacket)
-                endAck.await()
-
-                val crcAck = registerAck(side, Opcodes.BMP_CRC, 2000)
-                arm.enqueueWrite(packets.crcPacket)
-                crcAck.await()
             }
         }
     }
