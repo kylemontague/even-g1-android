@@ -240,8 +240,7 @@ public class EvenG1Client(
     // G1Arm.Listener
     // ------------------------------------------------------------------
 
-    internal override fun onInbound(arm: G1Arm, bytes: ByteArray) {
-        val side = arm.side
+    override fun onInbound(side: ArmSide, bytes: ByteArray) {
         val opcode = if (bytes.isEmpty()) 0 else bytes[0].toInt() and 0xff
         _rawPackets.tryEmit(G1RawPacket(side, opcode, bytes.copyOf()))
 
@@ -268,8 +267,8 @@ public class EvenG1Client(
         }
     }
 
-    internal override fun onDisconnected(arm: G1Arm) {
-        detachArm(arm.side)
+    override fun onDisconnected(side: ArmSide) {
+        detachArm(side)
         updateConnectionState()
     }
 

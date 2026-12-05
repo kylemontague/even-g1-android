@@ -31,8 +31,8 @@ internal class G1Arm(
 ) : BluetoothGattCallback() {
 
     internal interface Listener {
-        fun onInbound(arm: G1Arm, bytes: ByteArray)
-        fun onDisconnected(arm: G1Arm)
+        fun onInbound(side: ArmSide, bytes: ByteArray)
+        fun onDisconnected(side: ArmSide)
     }
 
     private var gatt: BluetoothGatt? = null
@@ -194,7 +194,7 @@ internal class G1Arm(
                     connectedDeferred.complete(false)
                 }
                 if (!closing.get() && wasConnected) {
-                    listener.onDisconnected(this)
+                    listener.onDisconnected(side)
                 }
             }
         }
@@ -225,7 +225,7 @@ internal class G1Arm(
 
     override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
         if (characteristic.uuid == G1Uuids.NUS_RX) {
-            listener.onInbound(this, value)
+            listener.onInbound(side, value)
         }
     }
 
@@ -234,7 +234,7 @@ internal class G1Arm(
             if (characteristic.uuid == G1Uuids.NUS_RX) {
                 @Suppress("DEPRECATION")
                 val value = characteristic.value ?: return
-                listener.onInbound(this, value)
+                listener.onInbound(side, value)
             }
         }
     }
