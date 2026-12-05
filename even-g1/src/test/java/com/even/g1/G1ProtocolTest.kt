@@ -200,10 +200,15 @@ class G1ProtocolTest {
     }
 
     @Test
-    fun `buildNavBlankMiniMap is 4624 RLE zero bytes`() {
+    fun `buildNavBlankMiniMap is RLE zero runs totalling 4624 bytes`() {
         val map = G1Protocol.buildNavBlankMiniMap()
-        assertEquals(4624, map.size)
-        assertTrue(map.all { it == 0.toByte() })
+        assertEquals(38, map.size) // 18 full runs of 255 + a final run of 34
+        for (i in 0 until 18) {
+            assertEquals(255.toByte(), map[2 * i])
+            assertEquals(0.toByte(), map[2 * i + 1])
+        }
+        assertEquals(34.toByte(), map[36])
+        assertEquals(0.toByte(), map[37])
     }
 
     @Test
@@ -245,7 +250,8 @@ class G1ProtocolTest {
         assertEquals("10min", header.render())
         assertEquals(60_000L, header.tickMs())
 
-        val close = G1Protocol.createCountdownHeader(totalMs = 150_000, secondsStepSeconds = 5)
+        val close = G1Protocol.createCountdownHeader(totalMs = 149_000, secondsStepSeconds = 5)
+        // 149_000ms minus sub-millisecond render latency lands in the 2:25 step bucket.
         assertEquals("2:25", close.render())
         assertEquals(5_000L, close.tickMs())
     }

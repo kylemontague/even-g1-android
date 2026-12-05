@@ -9,7 +9,9 @@ class G1BmpTest {
 
     @Test
     fun `crc32 matches known IEEE vectors`() {
-        assertEquals(0xCBF43926, G1Bmp.crc32("123456789".encodeToByteArray()))
+        // 0xCBF43926 exceeds Int.MAX_VALUE, so the hex literal is typed Long;
+        // convert explicitly or JUnit boxes Long vs Int and never compares equal.
+        assertEquals(0xCBF43926.toInt(), G1Bmp.crc32("123456789".encodeToByteArray()))
         assertEquals(0x00000000, G1Bmp.crc32(ByteArray(0)))
     }
 
@@ -42,7 +44,8 @@ class G1BmpTest {
 
         // Bottom-up rows: image row 0 is stored in the last row block.
         val row0 = headerBytes + (136 - 1) * rowBytes
-        assertEquals(0, bmp[row0].toInt() and 0x80) // lit pixel -> bit clear (palette 0)
+        assertEquals(0x80, bmp[row0].toInt() and 0x80) // dark pixel -> bit set (palette 1, off)
+        assertEquals(0, bmp[row0].toInt() and 0x7f) // neighbouring lit pixels -> bits clear (palette 0, lit)
 
         // A bottom row (image row 135) is stored first.
         val row135 = headerBytes

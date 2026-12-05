@@ -46,10 +46,10 @@ public object G1Text {
         return chunks
     }
 
-    /** Checks whether a BLE advertised name matches Even G1 formats (e.g. "Even G1_5_L_47AF55"). */
+    /** Checks whether a BLE advertised name matches Even G1 formats (e.g. "Even G1_5_L_47AF55" or "G1_45_L_92333"). */
     public fun isEvenG1DeviceName(name: String?): Boolean {
         if (name == null) return false
-        return Regex("^(?:Even\\s+)?G\\d+_", RegexOption.IGNORE_CASE).containsMatchIn(name) ||
+        return Regex("^(?:Even\\s+)?G1_", RegexOption.IGNORE_CASE).containsMatchIn(name) ||
             Regex("^Even G1\\b", RegexOption.IGNORE_CASE).containsMatchIn(name)
     }
 
