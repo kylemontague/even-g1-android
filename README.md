@@ -34,7 +34,7 @@ coroutine-based API.
 | Module    | Description                                                         |
 | --------- | ------------------------------------------------------------------- |
 | `even-g1` | The SDK library (pure Kotlin protocol core + Android BLE transport)  |
-| `sample`  | Minimal demo app: pair both arms, display text, battery, events      |
+| `sample`  | Tabbed demo utility: scan/connect/pair, then test every SDK feature  |
 
 ## Requirements
 
@@ -140,6 +140,28 @@ stream.stop()
 > If the glasses sit idle on the dashboard, clear and open a text screen first
 > (`showStaticText("Listening...", StaticTextOptions(mode = TextDisplayMode.STREAMING))`)
 > so the firmware wakes the mic gain path.
+
+## Demo app
+
+The `sample` module is a tabbed playground that mirrors the web SDK's desktop
+playground, reorganized into phone-sized pages (programmatic UI, no XML layouts):
+
+| Tab          | What you can do                                                                 |
+| ------------ | ------------------------------------------------------------------------------- |
+| **Connect**  | Scan (15s), pair each discovered arm with one tap, reconnect saved arms, disconnect, read battery, unpair |
+| **Text**     | Static notices, tap-to-turn paginated text, teleprompter scrolling (optional 10-min countdown header), live captions (append/replace), clear screen |
+| **Image**    | Render demo art or a bar chart on a 576x136 canvas and stream it as BMP packets with live progress |
+| **Alerts**   | Native notification cards, the four quick-note slots, notification auto-display mode |
+| **Settings** | Brightness + auto, silent mode, head-up angle/mode, dashboard visibility, display height/depth, wear detection, long-press, double-tap action, time sync, and device queries |
+| **Nav**      | Turn-by-turn card: start, update direction/distance/road, arrive, stop |
+| **Mic**      | Open the glasses microphone and watch inbound LC3 frame stats (packets, bytes, seq gaps) |
+| **Events**   | Rolling log of taps, wear state, ACKs, battery reports, readbacks, and every demo action |
+
+Install and run it with:
+
+```bash
+./gradlew :sample:installDebug
+```
 
 ### Protocol-level access
 
