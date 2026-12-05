@@ -1,0 +1,179 @@
+# Even G1 Android SDK
+
+Minimal, zero-BLE-dependency **Android Kotlin SDK for Even Realities G1 smart glasses** — a
+faithful Kotlin/coroutines port of [kylemontague/even-g1-web](https://github.com/kylemontague/even-g1-web)
+(Web Bluetooth TypeScript SDK) onto the Android Bluetooth LE stack.
+
+It abstracts dual-arm Nordic UART Service (NUS) BLE discovery, left-first ACK sequencing,
+8-second keepalive heartbeats, UTF-8-safe multi-packet framing, 576x136 1-bit BMP image
+encoding, microphone LC3 audio frames, and TouchBar/sensor decoding into a clean,
+coroutine-based API.
+
+## Features
+
+- **Dual-arm orchestration** — pairs left and right temples independently, tracks per-arm
+  connection state, and sequences left-arm ACKed writes before right-arm writes.
+- **Rich display strategies** — static notices (`0x71`), interactive paginated notes with
+  TouchBar paging (`0x51`), teleprompter scrolling (`0x31`/`0x51`), 576x136 1-bit BMP
+  images (`0x15`/`0x20`/`0x16`), native notifications (`0x4B`), persistent Quick Notes
+  (`0x1E`), turn-by-turn navigation (`0x0A`), native firmware teleprompter (`0x09`),
+  and live streaming text (`0x52`/`0x53`).
+- **Display geometry & device settings** — virtual display height/depth (`0x26 0x08`),
+  dashboard visibility (`0x26 0x07`), time/weather sync (`0x06`), head-up angle (`0x0B`),
+  head-up mode (`0x08`), double-tap action (`0x26 0x06`), wear detection (`0x27`),
+  long-press forwarding (`0x26 sub 0x07`), and hardware countdown (`0x07`).
+- **Microphone stream observer & hardware events** — inbound `0xF1` LC3 audio frames via
+  `startMicrophone()` plus single/double/triple temple taps, long-press start/end, head
+  tilt, wear state, case/charging state, battery reports with firmware revisions, serial
+  numbers, and raw BLE payloads.
+- **Hardened transport** — serialized GATT write queue per arm, opcode-verified ACK
+  matching, UTF-8 boundary-preserving packet chunking, and bounded pagination helpers.
+
+## Modules
+
+| Module    | Description                                                         |
+| --------- | ------------------------------------------------------------------- |
+| `even-g1` | The SDK library (pure Kotlin protocol core + Android BLE transport)  |
+| `sample`  | Minimal demo app: pair both arms, display text, battery, events      |
+
+## Requirements
+
+- Android API 26+ (minSdk 26), JDK 17, Android Gradle Plugin 8.2.x.
+- Runtime permissions: `BLUETOOTH_SCAN` + `BLUETOOTH_CONNECT` (API 31+), or
+  `ACCESS_FINE_LOCATION` (API <= 30).
+- The glasses must be in BLE pairing mode (fold left temple first, place in the charging
+  case plugged into USB-C power, wait 5s, then open the case lid) and not held by the
+  official Even app.
+
+## Quick start
+
+```kotlin
+val g1 = EvenG1Client(context)
+
+// Observe dual-arm connection state and hardware events
+lifecycleScope.launch {
+    g1.events.collect { event ->
+        when (event) {
+            is G1Event.Tap -> log("tap ${event.side} x${event.count}")
+            is G1Event.Battery -> log("${event.side} battery ${event.percent}%")
+            else -> {}
+        }
+    }
+}
+
+// Scan + connect both arms (detects _L_ / _R_ from the advertisement name)
+g1.pairArm(ArmSide.LEFT)
+g1.pairArm(ArmSide.RIGHT)
+
+// Display content
+g1.showStaticText("Meeting starts in 5 minutes.")
+val pager = g1.showPaginatedText(longArticleText)   // taps turn pages
+pager.next(); pager.prev(); pager.destroy()
+
+val scroller = g1.showScrollingText(
+    script,
+    ScrollingTextOptions(
+        lineIntervalMs = 1800,
+        headerLine = G1Protocol.createCountdownHeader(totalMs = 10 * 60_000),
+    ),
+)
+scroller.pause(); scroller.resume(); scroller.stop(clear = true)
+
+// Device commands
+g1.setBrightness(24)
+g1.setSilentMode(true)
+g1.requestBattery()
+g1.clearScreen()
+g1.disconnect()
+```
+
+### Images
+
+```kotlin
+// Any Bitmap is scaled onto the 576x136 canvas and converted to 1-bit BMP
+g1.showBitmap(myBitmap, BmpSendOptions(dither = true))
+
+// Or stream a raw 576x136 1-bit BMP you produced yourself
+g1.showBitmap(g1BmpBytes)
+```
+
+### Notifications, quick notes, navigation
+
+```kotlin
+g1.sendNotification(G1Notification(title = "Standup", message = "Room 4B in 5m"))
+g1.setQuickNote(1, "Gate", "Terminal 2 B14")
+
+val nav = g1.startNavigation(
+    NavigationInfo(
+        direction = NavigationDirection.RIGHT,
+        turnDistance = "120m",
+        roadName = "Market Street",
+        timeRemaining = "14 min",
+    ),
+)
+nav.update(nextInfo)
+nav.arrive("Arrived")
+```
+
+### Microphone (LC3 frames)
+
+```kotlin
+val mic = g1.startMicrophone(onData = { chunk -> processLc3(chunk.seq, chunk.data) })
+// mic.audio is a SharedFlow of raw 0xF1 frames (200 bytes = 10 x 20-byte LC3 frames)
+mic.stop()
+```
+
+For decoded PCM, plug a codec into `Lc3StreamDecoder` (the web SDK bundles liblc3 WASM;
+on Android supply liblc3 via JNI or a platform LC3 implementation):
+
+```kotlin
+val codec: Lc3Codec = MyLiblc3JniCodec()
+val decoder = Lc3StreamDecoder(
+    g1,
+    Lc3StreamDecoder.Lc3StreamConfig(mode = Lc3StreamDecoder.Lc3StreamConfig.Mode.ASSIST),
+    codec,
+)
+val stream = decoder.start(scope, onPcm = { chunk -> feedTranscriber(chunk.data) })
+stream.stop()
+```
+
+> If the glasses sit idle on the dashboard, clear and open a text screen first
+> (`showStaticText("Listening...", StaticTextOptions(mode = TextDisplayMode.STREAMING))`)
+> so the firmware wakes the mic gain path.
+
+### Protocol-level access
+
+All packet builders and the inbound decoder are public and dependency-free
+(`G1Protocol`, `G1Bmp`, `G1Text`, `InboundDecoder`), so you can use them headlessly —
+e.g. in JVM unit tests or custom transports.
+
+## Build & test
+
+```bash
+./gradlew :even-g1:testDebugUnitTest   # protocol/text/BMP/decoder unit tests
+./gradlew :sample:assembleDebug        # demo app
+```
+
+The unit tests cover text wrapping/chunking, `0x4E`/`0x4B`/`0x04` framing, BMP encoding
+and CRC32-XZ packetization, teleprompter/live-text/navigation packet layout, and inbound
+event decoding — mirroring the `test/` suite of the web SDK.
+
+## Mapping to even-g1-web
+
+| even-g1-web                                                | even-g1-android                                             |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| `new EvenG1Client(options)`                                 | `EvenG1Client(context, scope, Options(...))`                |
+| `pairArm(side)`                                             | `pairArm(side)` (suspends; scans + connects)                |
+| `reconnect()`                                               | `connect(side, device)` (Android remembers bonded devices)  |
+| `on('connectionChange')`                                    | `connectionState: StateFlow<G1ConnectionState>`             |
+| `on('tap')`, `on('battery')`, ...                           | `events: SharedFlow<G1Event>`                               |
+| `showStaticText` / `showPaginatedText` / `showScrollingText`| same names, suspend funs / controllers                      |
+| `startTeleprompter` / `startLiveText` / `startNavigation`   | same names                                                  |
+| `showBitmap(canvasOrImage)`                                 | `showBitmap(bitmap / pixels / rawBmpBytes)`                 |
+| `startMicrophone` + `Lc3StreamDecoder`                      | `startMicrophone` + `Lc3StreamDecoder` (bring-your-own codec)|
+| `writeMode: 'withResponse'`                                 | `Options(writeWithResponse = true)`                         |
+
+## License
+
+MIT — ported from [even-g1-web](https://github.com/kylemontague/even-g1-web) by Kyle
+Montague; see [LICENSE](LICENSE).
