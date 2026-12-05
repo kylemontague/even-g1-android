@@ -6,10 +6,12 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.even.g1.EvenG1Client
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** Shared handles every demo page needs. */
 class DemoApp(

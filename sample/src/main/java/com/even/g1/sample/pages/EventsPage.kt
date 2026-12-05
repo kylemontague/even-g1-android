@@ -18,7 +18,7 @@ class EventsPage : DemoPage {
         root.addFull(context.demoLabel("Device events (taps, battery, readbacks) and demo action history."))
         logText = TextView(context).apply {
             textSize = 12f
-            setTypeface(typeface, android.graphics.Typeface.MONOSPACE)
+            typeface = android.graphics.Typeface.MONOSPACE
             text = "No events yet."
         }
         val scroller = ScrollView(context).apply { addView(logText) }

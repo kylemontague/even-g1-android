@@ -37,7 +37,7 @@ class MicPage : DemoPage {
                     resetCounters()
                     app.client.clearScreen()
                     app.client.showStaticText("Listening...")
-                    val mic = app.client.startMicrophone { chunk -> onAudio(chunk) }
+                    val mic = app.client.startMicrophone(onData = { chunk -> onAudio(chunk) })
                     controller = mic
                     stats?.text = "Streaming from ${mic.side} arm..."
                     app.log("microphone started (${mic.side})")

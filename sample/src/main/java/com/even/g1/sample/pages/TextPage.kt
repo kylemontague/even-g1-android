@@ -30,9 +30,9 @@ class TextPage : DemoPage {
     private var scroller: ScrollController? = null
     private var live: LiveTextController? = null
 
-    override fun build(demo: DemoApp): View {
-        app = demo
-        val context = demo.context
+    override fun build(app: DemoApp): View {
+        this.app = app
+        val context = app.context
         val root = verticalStack(context)
 
         root.addFull(context.demoLabel("Text content", big = true))
