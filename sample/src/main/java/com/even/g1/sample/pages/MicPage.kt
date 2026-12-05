@@ -55,7 +55,7 @@ class MicPage : DemoPage {
                 }
             },
         )
-        root.addFull(context.demoLabel("Frame data arrives as 100 ms notifications (10 LC3 frames). Plug an Lc3Codec into Lc3StreamDecoder to decode to PCM."))
+        root.addFull(context.demoLabel("Frame data arrives as 100 ms notifications (10 LC3 frames). Lc3StreamDecoder decodes to PCM out of the box via the bundled liblc3; pass a custom Lc3Codec to override."))
         return pageScrollView(context).apply { addView(root) }
     }
 

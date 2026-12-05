@@ -22,6 +22,14 @@ jobs:
         with:
           gradle-version: 8.5
 
+      - name: liblc3 host smoke test
+        run: |
+          gcc -O2 -I even-g1/src/main/cpp/liblc3/include \
+            even-g1/src/test/native/lc3_host_smoke.c \
+            even-g1/src/main/cpp/liblc3/src/*.c \
+            -lm -o lc3_smoke
+          ./lc3_smoke
+
       - name: SDK unit tests
         run: gradle :even-g1:testDebugUnitTest
 

@@ -149,19 +149,24 @@ val mic = g1.startMicrophone(onData = { chunk -> processLc3(chunk.seq, chunk.dat
 mic.stop()
 ```
 
-For decoded PCM, plug a codec into `Lc3StreamDecoder` (the web SDK bundles liblc3 WASM;
-on Android supply liblc3 via JNI or a platform LC3 implementation):
+For decoded PCM, use `Lc3StreamDecoder` — it works out of the box: the SDK
+vendors [google/liblc3](https://github.com/google/liblc3) (Apache-2.0) as a native
+library built via the NDK, so no extra dependency or codec wiring is needed:
 
 ```kotlin
-val codec: Lc3Codec = MyLiblc3JniCodec()
 val decoder = Lc3StreamDecoder(
     g1,
     Lc3StreamDecoder.Lc3StreamConfig(mode = Lc3StreamDecoder.Lc3StreamConfig.Mode.ASSIST),
-    codec,
 )
 val stream = decoder.start(scope, onPcm = { chunk -> feedTranscriber(chunk.data) })
 stream.stop()
 ```
+
+To use a different decoder, implement the small `Lc3Codec` interface
+(`configure` / `decode(frame, plc)` / `reset`) and pass it as the third
+constructor argument. `NativeLc3Codec.isAvailable` reports whether the bundled
+native codec loaded on the current runtime (it is `false` on JVM unit tests,
+where the decoder falls back to raw-frame-only behaviour).
 
 > If the glasses sit idle on the dashboard, clear and open a text screen first
 > (`showStaticText("Listening...", StaticTextOptions(mode = TextDisplayMode.STREAMING))`)
@@ -269,10 +274,13 @@ event decoding — mirroring the `test/` suite of the web SDK.
 | `showStaticText` / `showPaginatedText` / `showScrollingText`| same names, suspend funs / controllers                      |
 | `startTeleprompter` / `startLiveText` / `startNavigation`   | same names                                                  |
 | `showBitmap(canvasOrImage)`                                 | `showBitmap(bitmap / pixels / rawBmpBytes)`                 |
-| `startMicrophone` + `Lc3StreamDecoder`                      | `startMicrophone` + `Lc3StreamDecoder` (bring-your-own codec)|
+| `startMicrophone` + `Lc3StreamDecoder`                      | `startMicrophone` + `Lc3StreamDecoder` (LC3→PCM built in via liblc3) |
 | `writeMode: 'withResponse'`                                 | `Options(writeWithResponse = true)`                         |
 
 ## License
 
 MIT — ported from [even-g1-web](https://github.com/kylemontague/even-g1-web) by Kyle
 Montague; see [LICENSE](LICENSE).
+
+Bundles [google/liblc3](https://github.com/google/liblc3) (LC3 codec, Apache-2.0)
+as a native library — see [even-g1/src/main/cpp/liblc3/LICENSE](even-g1/src/main/cpp/liblc3/LICENSE).

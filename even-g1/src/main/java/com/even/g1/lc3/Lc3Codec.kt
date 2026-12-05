@@ -8,10 +8,11 @@ import kotlinx.coroutines.launch
 /**
  * Pluggable LC3 codec interface for [Lc3StreamDecoder].
  *
- * The web SDK vendors liblc3 as WASM; on Android the codec must come from a native
- * library (liblc3 via JNI) or a platform LC3 implementation. Implement this interface
- * and pass it to [Lc3StreamDecoder] to get decoded PCM; without a codec the decoder
- * still performs framing, loss detection, and resync, exposing raw LC3 frames.
+ * By default the SDK decodes with the bundled [NativeLc3Codec] (vendored
+ * google/liblc3 via the NDK). Implement this interface and pass it to
+ * [Lc3StreamDecoder] to supply a custom codec instead; without any codec the
+ * decoder still performs framing, loss detection, and resync, exposing raw
+ * LC3 frames on `micAudio`.
  */
 public interface Lc3Codec {
     /** Configures the codec for a new stream. */
@@ -59,7 +60,7 @@ public data class Lc3CodecConfig(
 public class Lc3StreamDecoder(
     private val client: EvenG1Client,
     public val config: Lc3StreamConfig = Lc3StreamConfig(),
-    private val codec: Lc3Codec? = null,
+    private val codec: Lc3Codec? = NativeLc3Codec.defaultOrNull(),
 ) {
     public data class Lc3StreamConfig(
         /** LC3 sample rate. Defaults match the verified G1 stream (16 kHz mono). */
