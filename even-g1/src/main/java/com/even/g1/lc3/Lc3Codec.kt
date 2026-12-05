@@ -336,6 +336,7 @@ public class Lc3StreamDecoder(
         chunkMs: Long,
         onPcm: ((PcmChunk) -> Unit)?,
     ) {
+        val codec = this.codec
         if (codec == null) {
             // No codec: raw passthrough. Emit nothing; consumers read micAudio directly.
             ringClear()

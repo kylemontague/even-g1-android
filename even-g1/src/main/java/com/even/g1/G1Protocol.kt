@@ -17,8 +17,6 @@ public object G1Protocol {
     private const val MAX_TEXT_CHUNK_BYTES = 180
     private const val MAX_NOTIFICATION_CHUNK_BYTES = 176
     private const val MAX_WHITELIST_CHUNK_BYTES = 177
-    private const val BMP_PACKET_PAYLOAD_BYTES = 194
-    private val BMP_STORAGE_ADDRESS = byteArrayOf(0x00, 0x1c, 0x00, 0x00)
     private const val NAV_MAP_CHUNK_BYTES = 185
 
     private const val TELEPROMPTER_MAX_BYTES = 512

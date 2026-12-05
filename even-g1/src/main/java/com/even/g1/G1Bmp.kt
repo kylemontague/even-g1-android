@@ -12,6 +12,8 @@ public object G1Bmp {
     public const val G1_BMP_HEIGHT: Int = 136
     public const val G1_BMP_HEADER_BYTES: Int = 62
     public const val G1_BMP_ROW_BYTES: Int = G1_BMP_WIDTH / 8
+    public const val BMP_PACKET_PAYLOAD_BYTES: Int = 194
+    public val BMP_STORAGE_ADDRESS: ByteArray = byteArrayOf(0x00, 0x1c, 0x00, 0x00)
     public const val G1_BMP_TOTAL_BYTES: Int = G1_BMP_HEADER_BYTES + G1_BMP_ROW_BYTES * G1_BMP_HEIGHT
     public const val DEFAULT_BMP_PADDING: Int = 12
     public const val DEFAULT_BMP_OFFSET_Y: Int = 12
@@ -121,7 +123,7 @@ public object G1Bmp {
         header.putInt(34, pixelBytes)
 
         // 2-color palette (8 bytes): index 0 = lit (white/waveguide on), index 1 = dark (off)
-        out[54] = 0xff; out[55] = 0xff; out[56] = 0xff; out[57] = 0x00
+        out[54] = 0xff.toByte(); out[55] = 0xff.toByte(); out[56] = 0xff.toByte(); out[57] = 0x00
         out[58] = 0x00; out[59] = 0x00; out[60] = 0x00; out[61] = 0x00
 
         for (y in 0 until height) {

@@ -132,7 +132,7 @@ public class ScrollController internal constructor(
     }
 
     private suspend fun runLoop() {
-        while (isActive && !stopped) {
+        while (!stopped) {
             val desired = desiredIntervalMs()
             if (desired == Long.MAX_VALUE) {
                 // No auto-advance and no dynamic header cadence: nothing left to update.
@@ -566,7 +566,7 @@ public class MicStreamController internal constructor(
     private val onStateChange: ((Boolean) -> Unit)?,
 ) {
     /** Inbound raw `0xF1` LC3 audio frames (10 x 20-byte frames = 100ms per notification). */
-    public val audio: SharedFlow<G1Event.AudioData> = audioFlow.asSharedFlow()
+    public val audio: SharedFlow<G1Event.AudioData> = audioFlow
 
     @Volatile
     public var isActive: Boolean = true

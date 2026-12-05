@@ -84,6 +84,9 @@ public class EvenG1Client(
     /** Dual-arm connection state. */
     public val connectionState: StateFlow<G1ConnectionState> = _connectionState.asStateFlow()
 
+    private val _deviceState = MutableStateFlow(G1DeviceState.UNKNOWN)
+    private val _connectedSides = MutableStateFlow<Set<ArmSide>>(emptySet())
+
     /** Which arms currently have an initialized GATT connection. */
     public val connectedSides: StateFlow<Set<ArmSide>> = _connectedSides.asStateFlow()
 
@@ -92,9 +95,6 @@ public class EvenG1Client(
      * display position) aggregated from device reports; populate with `syncState()`.
      */
     public val deviceState: StateFlow<G1DeviceState> = _deviceState.asStateFlow()
-
-    private val _deviceState = MutableStateFlow(G1DeviceState.UNKNOWN)
-    private val _connectedSides = MutableStateFlow<Set<ArmSide>>(emptySet())
 
     /** Inbound LC3 microphone audio frames while a mic session is active. */
     public val micAudio: SharedFlow<G1Event.AudioData> = _micAudio.asSharedFlow()
@@ -240,7 +240,7 @@ public class EvenG1Client(
     // G1Arm.Listener
     // ------------------------------------------------------------------
 
-    override fun onInbound(arm: G1Arm, bytes: ByteArray) {
+    internal override fun onInbound(arm: G1Arm, bytes: ByteArray) {
         val side = arm.side
         val opcode = if (bytes.isEmpty()) 0 else bytes[0].toInt() and 0xff
         _rawPackets.tryEmit(G1RawPacket(side, opcode, bytes.copyOf()))
@@ -268,7 +268,7 @@ public class EvenG1Client(
         }
     }
 
-    override fun onDisconnected(arm: G1Arm) {
+    internal override fun onDisconnected(arm: G1Arm) {
         detachArm(arm.side)
         updateConnectionState()
     }
@@ -866,7 +866,7 @@ public class EvenG1Client(
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = scope.launch {
             // G1 firmware drops idle links after ~32s; pulse 0x25 every 8s.
-            while (isActive) {
+            while (true) {
                 delay(8000)
                 if (arms.isNotEmpty()) {
                     val packet = G1Protocol.buildHeartbeatPacket(heartbeatSeq.incrementAndGet() and 0xff)

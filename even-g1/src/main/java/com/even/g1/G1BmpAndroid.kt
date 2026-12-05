@@ -29,7 +29,8 @@ public object G1BmpImages {
         bitmap: Bitmap,
         options: BmpSendOptions = BmpSendOptions(),
     ): ByteArray {
-        val canvas = newCanvas()
+        val target = newCanvas()
+        val canvas = Canvas(target)
 
         val safePad = options.padding.coerceIn(0, 48)
         val safeOffsetY = options.offsetY.coerceIn(-G1Bmp.G1_BMP_HEIGHT, G1Bmp.G1_BMP_HEIGHT)
@@ -54,7 +55,7 @@ public object G1BmpImages {
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(bitmap, null, android.graphics.RectF(dx, dy, dx + drawW, dy + drawH), paint)
 
-        return encodeCanvas(canvas, options)
+        return encodeCanvas(target, options)
     }
 
     /**
@@ -66,7 +67,8 @@ public object G1BmpImages {
         drawable: Drawable,
         options: BmpSendOptions = BmpSendOptions(),
     ): ByteArray {
-        val canvas = newCanvas()
+        val target = newCanvas()
+        val canvas = Canvas(target)
 
         val safePad = options.padding.coerceIn(0, 48)
         val safeOffsetY = options.offsetY.coerceIn(-G1Bmp.G1_BMP_HEIGHT, G1Bmp.G1_BMP_HEIGHT)
@@ -97,7 +99,7 @@ public object G1BmpImages {
             (dy + drawH).toInt().coerceAtLeast(dy.toInt() + 1),
         )
         drawable.draw(canvas)
-        return encodeCanvas(canvas, options)
+        return encodeCanvas(target, options)
     }
 
     /** Loads a drawable resource (`R.drawable.*`, vectors included) and converts it via [fromDrawable]. */
@@ -154,14 +156,15 @@ public object G1BmpImages {
         options: BmpSendOptions = BmpSendOptions(),
     ): ByteArray {
         if (view.width <= 0 || view.height <= 0) {
-            val canvas = newCanvas()
+            val target = newCanvas()
+            val canvas = Canvas(target)
             view.measure(
                 View.MeasureSpec.makeMeasureSpec(G1Bmp.G1_BMP_WIDTH, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(G1Bmp.G1_BMP_HEIGHT, View.MeasureSpec.EXACTLY),
             )
             view.layout(0, 0, view.measuredWidth, view.measuredHeight)
             view.draw(canvas)
-            return encodeCanvas(canvas, options)
+            return encodeCanvas(target, options)
         }
 
         val snapshot = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
