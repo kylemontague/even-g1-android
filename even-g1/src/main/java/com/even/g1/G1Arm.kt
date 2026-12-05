@@ -13,7 +13,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,8 +31,8 @@ internal class G1Arm(
 ) : BluetoothGattCallback() {
 
     internal interface Listener {
-        internal fun onInbound(arm: G1Arm, bytes: ByteArray)
-        internal fun onDisconnected(arm: G1Arm)
+        fun onInbound(arm: G1Arm, bytes: ByteArray)
+        fun onDisconnected(arm: G1Arm)
     }
 
     private var gatt: BluetoothGatt? = null
@@ -168,7 +167,7 @@ internal class G1Arm(
         if (writeWithResponse) {
             withTimeoutOrNull(1000) {
                 suspendCancellableCoroutine<Int> { cont ->
-                    pendingWrite = { status -> cont.resume(status) }
+                    pendingWrite = { status -> cont.resumeWith(Result.success(status)) }
                     cont.invokeOnCancellation { pendingWrite = null }
                 }
             }
